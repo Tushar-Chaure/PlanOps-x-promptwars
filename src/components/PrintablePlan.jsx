@@ -165,10 +165,11 @@ export default function PrintablePlan({ result, checkedTasks }) {
           Checklist ({checklist.length})
         </h2>
         <ul className="mt-2 space-y-1.5 text-xs">
-          {checklist.map((task) => {
-            const done = Boolean(checkedTasks?.[task.id]);
+          {checklist.map((task, idx) => {
+            const taskKey = task.id || `task-${idx}`;
+            const done = Boolean(checkedTasks?.[taskKey]);
             return (
-              <li key={task.id} className="flex items-start gap-2 border-b border-slate-100 pb-1">
+              <li key={`${taskKey}-${idx}`} className="flex items-start gap-2 border-b border-slate-100 pb-1">
                 <span className="font-mono">{done ? '[x]' : '[ ]'}</span>
                 <div className="flex-1">
                   <span className={done ? 'line-through text-slate-500' : 'font-medium'}>

@@ -1,33 +1,47 @@
 import { validatePlan } from './validator.js';
 
 const MAX_REVISION_ROUNDS = 2;
+const CLIENT_TIMEOUT_MS = 55_000;
 
 /**
- * Call /api/agent once.
+ * Call /api/agent once with an AbortController timeout.
  * @param {"mastermind" | "workhorse" | "advocate"} role
  * @param {Record<string, unknown>} input
  * @returns {Promise<{ ok: true, role: string, output: any, ms: number }>}
  */
 async function postAgent(role, input) {
-  const response = await fetch('/api/agent', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role, input }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CLIENT_TIMEOUT_MS);
 
-  const text = await response.text();
-  let data;
   try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    throw new Error(`Invalid JSON response from /api/agent (${response.status}).`);
-  }
+    const response = await fetch('/api/agent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role, input }),
+      signal: controller.signal,
+    });
 
-  if (!response.ok || !data?.ok) {
-    throw new Error(data?.error || `Agent "${role}" failed with HTTP ${response.status}.`);
-  }
+    const text = await response.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      throw new Error(`Invalid JSON response from /api/agent (${response.status}).`);
+    }
 
-  return data;
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error || `Agent "${role}" failed with HTTP ${response.status}.`);
+    }
+
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Request to "${role}" timed out after ${Math.round(CLIENT_TIMEOUT_MS / 1000)}s.`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

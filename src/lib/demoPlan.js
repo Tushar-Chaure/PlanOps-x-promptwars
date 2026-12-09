@@ -8,14 +8,19 @@ import { validatePlan } from './validator.js';
  * @param {import('../../server/schema.js').EventRequest} [userRequest]
  */
 export function buildDemoResult(userRequest) {
-  const today = userRequest?.today || todayIso();
-  const eventDate = userRequest?.date && userRequest.date >= today
-    ? userRequest.date
-    : addDaysIso(today, 14);
+  const isoPattern = /^\d{4}-\d{2}-\d{2}$/;
+  const today = isoPattern.test(String(userRequest?.today || ''))
+    ? userRequest.today
+    : todayIso();
+  const eventDate =
+    isoPattern.test(String(userRequest?.date || '')) && userRequest.date >= today
+      ? userRequest.date
+      : addDaysIso(today, 14);
   const prepDate1 = addDaysIso(today, 2) <= eventDate ? addDaysIso(today, 2) : today;
   const prepDate2 = addDaysIso(today, 5) <= eventDate ? addDaysIso(today, 5) : eventDate;
   const budget = Number(userRequest?.budget) > 0 ? Number(userRequest.budget) : 120000;
-  const guests = Number(userRequest?.guests) > 0 ? Number(userRequest.guests) : 100;
+  const rawGuests = Number(userRequest?.guests);
+  const guests = rawGuests >= 1 && rawGuests <= 100_000 ? Math.round(rawGuests) : 100;
   const location = userRequest?.location || 'Bengaluru';
 
   const request = {

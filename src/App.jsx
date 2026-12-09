@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import AgentTimeline from './components/AgentTimeline.jsx';
 import PrintablePlan from './components/PrintablePlan.jsx';
 import ResultsTabs from './components/ResultsTabs.jsx';
@@ -8,6 +8,16 @@ import { runPlanOps } from './lib/orchestrator.js';
 import { addDaysIso, formatINR, todayIso } from './utils/format.js';
 
 const STORAGE_KEY = 'planops:last-plan';
+const MAX_GUESTS = 100_000;
+const MAX_PREFERENCES_LEN = 2000;
+const MAX_LOCATION_LEN = 200;
+
+function isValidIsoCalendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
 
 const EVENT_TYPE_OPTIONS = [
   'College Cultural Fest',
@@ -186,6 +196,7 @@ export default function App() {
       'Classroom seating with power strips, projector, high-speed Wi-Fi, working lunch and evening chai.',
   }));
 
+  const runningRef = useRef(false);
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState('');
   const [apiFailedTwice, setApiFailedTwice] = useState(false);
@@ -220,35 +231,60 @@ export default function App() {
     return payload;
   };
 
+  const validateFormInputs = () => {
+    if (!resolvedEventType) {
+      return 'Please choose or enter an event type.';
+    }
+    if (resolvedEventType.length > 200) {
+      return 'Event type must be 200 characters or fewer.';
+    }
+    if (!isValidIsoCalendarDate(form.today) || !isValidIsoCalendarDate(form.date)) {
+      return 'Please enter valid dates in YYYY-MM-DD format.';
+    }
+    if (form.date < form.today) {
+      return 'Event date cannot be in the past (must be on or after today).';
+    }
+    const budget = Number(form.budget);
+    if (form.budget === '' || !Number.isFinite(budget) || budget <= 0) {
+      return 'Budget must be a positive INR amount greater than ₹0.';
+    }
+    const guests = Number(form.guests);
+    if (form.guests === '' || !Number.isFinite(guests) || !Number.isInteger(guests) || guests < 1) {
+      return 'Guest count must be a whole number of at least 1.';
+    }
+    if (guests > MAX_GUESTS) {
+      return `Guest count is too large (${guests.toLocaleString('en-IN')}). Maximum supported is ${MAX_GUESTS.toLocaleString('en-IN')} guests.`;
+    }
+    if (form.location.trim().length > MAX_LOCATION_LEN) {
+      return `Location must be ${MAX_LOCATION_LEN} characters or fewer.`;
+    }
+    if (form.duration_hours !== '') {
+      const dur = Number(form.duration_hours);
+      if (!Number.isFinite(dur) || dur <= 0 || dur > 720) {
+        return 'Duration must be a positive number up to 720 hours (leave blank if unsure).';
+      }
+    }
+    if (form.preferences.length > MAX_PREFERENCES_LEN) {
+      return `Preferences text is too long (${form.preferences.length.toLocaleString('en-IN')} / ${MAX_PREFERENCES_LEN.toLocaleString('en-IN')} characters). Please shorten it.`;
+    }
+    return '';
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (runningRef.current || isRunning) return;
+
     setError('');
     setApiFailedTwice(false);
 
-    if (!resolvedEventType) {
-      setError('Please specify an event type.');
-      return;
-    }
-    if (!form.today || !form.date) {
-      setError('Please provide both today and event date.');
-      return;
-    }
-    if (form.date < form.today) {
-      setError('Event date must be on or after today.');
-      return;
-    }
-    const budget = Number(form.budget);
-    const guests = Number(form.guests);
-    if (!Number.isFinite(budget) || budget <= 0) {
-      setError('Budget must be a positive INR amount.');
-      return;
-    }
-    if (!Number.isFinite(guests) || guests <= 0) {
-      setError('Guest count must be a positive number.');
+    const validationError = validateFormInputs();
+    if (validationError) {
+      setError(validationError);
       return;
     }
 
     const requestPayload = buildRequestPayload();
+    runningRef.current = true;
     setIsRunning(true);
     setEvents([]);
     setResult(null);
@@ -263,6 +299,7 @@ export default function App() {
       setError(err?.message || 'PlanOps orchestration failed.');
       setApiFailedTwice(true);
     } finally {
+      runningRef.current = false;
       setIsRunning(false);
     }
   };
@@ -373,6 +410,7 @@ export default function App() {
           {/* Event Form */}
           <aside className="lg:col-span-4">
             <form
+              noValidate
               onSubmit={handleSubmit}
               className="space-y-4 rounded-2xl border border-slate-800/80 bg-[#111520] p-4 shadow-xl shadow-black/20 sm:p-5"
             >
@@ -533,9 +571,20 @@ export default function App() {
 
               {/* Preferences */}
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="preferences">
-                  Preferences &amp; Constraints
-                </label>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-300" htmlFor="preferences">
+                    Preferences &amp; Constraints <span className="text-slate-500">(optional)</span>
+                  </label>
+                  <span
+                    className={`text-[11px] font-mono ${
+                      form.preferences.length > MAX_PREFERENCES_LEN
+                        ? 'font-semibold text-red-400'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {form.preferences.length} / {MAX_PREFERENCES_LEN}
+                  </span>
+                </div>
                 <textarea
                   id="preferences"
                   rows={3}

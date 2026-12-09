@@ -347,11 +347,12 @@ function ChecklistTab({ plan, checkedTasks, onToggleTask }) {
                 </div>
 
                 <div className="space-y-2">
-                  {catTasks.map((task) => {
-                    const isDone = Boolean(checkedTasks[task.id]);
+                  {catTasks.map((task, idx) => {
+                    const taskKey = task.id || `${category}-${idx}`;
+                    const isDone = Boolean(checkedTasks[taskKey]);
                     return (
                       <label
-                        key={task.id}
+                        key={`${taskKey}-${idx}`}
                         className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
                           isDone
                             ? 'border-slate-800/60 bg-[#111520]/40 opacity-65'
@@ -361,7 +362,7 @@ function ChecklistTab({ plan, checkedTasks, onToggleTask }) {
                         <input
                           type="checkbox"
                           checked={isDone}
-                          onChange={() => onToggleTask(task.id)}
+                          onChange={() => onToggleTask(taskKey)}
                           className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 accent-violet-500"
                         />
                         <div className="min-w-0 flex-1">
