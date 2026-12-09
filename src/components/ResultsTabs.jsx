@@ -671,10 +671,226 @@ function ReportTab({ result }) {
   );
 }
 
+function HealthScoreDeltaBar({ beforeScore, afterScore }) {
+  const before = Math.max(0, Math.min(100, Number(beforeScore) || 0));
+  const after = Math.max(0, Math.min(100, Number(afterScore) || 0));
+  const delta = after - before;
+  const fillColor =
+    after >= 85 ? 'bg-emerald-500' : after >= 60 ? 'bg-amber-500' : 'bg-red-500';
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="font-medium text-slate-300">Plan Health Score</span>
+        <div className="flex items-center gap-2 font-mono">
+          <span className="text-slate-400">{before}</span>
+          <span className="text-slate-500">→</span>
+          <span className="font-bold text-slate-100">{after}</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              delta > 0
+                ? 'bg-emerald-500/15 text-emerald-300'
+                : delta < 0
+                  ? 'bg-red-500/15 text-red-300'
+                  : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {delta > 0 ? `+${delta}` : delta}
+          </span>
+        </div>
+      </div>
+      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+        {/* Before score ghost track */}
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-slate-600/50"
+          style={{ width: `${before}%` }}
+        />
+        {/* Animated after score bar */}
+        <div
+          className={`animate-bar-grow relative h-full rounded-full transition-all duration-700 ${fillColor}`}
+          style={{ width: `${after}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function DebateViewTab({ result }) {
+  const history = Array.isArray(result?.history) ? result.history : [];
+
+  if (!history.length) {
+    return <p className="text-sm text-slate-400">No debate rounds recorded yet.</p>;
+  }
+
+  const roundsToRender =
+    history.length === 1
+      ? [{ roundLabel: 'Round 0 (Initial Review)', before: history[0], after: history[0], isSingle: true }]
+      : history.slice(1).map((after, idx) => ({
+          roundLabel: `Round ${after.round} Debate`,
+          before: history[idx],
+          after,
+          isSingle: false,
+        }));
+
+  const finalRound = history[history.length - 1];
+  const hasFinalOpenIssues =
+    !roundsToRender[0].isSingle &&
+    Array.isArray(finalRound?.audit_issues) &&
+    finalRound.audit_issues.length > 0;
+
+  return (
+    <div className="space-y-5">
+      {roundsToRender.map(({ roundLabel, before, after, isSingle }) => {
+        const advocateItems =
+          Array.isArray(before?.audit_issues) && before.audit_issues.length > 0
+            ? before.audit_issues
+            : (before?.validator_findings || []).map((f) => ({
+                id: f.id,
+                type: f.type,
+                severity: f.severity,
+                location: f.location,
+                evidence: f.evidence,
+              }));
+        const workhorseChanges = Array.isArray(after?.changes_made)
+          ? after.changes_made
+          : [];
+
+        return (
+          <div
+            key={roundLabel}
+            className="space-y-4 rounded-xl border border-slate-800 bg-[#0b0e16] p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <h3 className="text-sm font-semibold text-slate-100">{roundLabel}</h3>
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase ${
+                  after?.audit_status === 'approved' && after?.passed
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                Post-round: {after?.audit_status || 'reviewed'}
+              </span>
+            </div>
+
+            <HealthScoreDeltaBar beforeScore={before?.score} afterScore={after?.score} />
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {/* Left: Devil's Advocate */}
+              <div className="rounded-xl border border-amber-500/20 bg-[#111520] p-3.5">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                    Devil&apos;s Advocate Found
+                  </span>
+                  <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                    {advocateItems.length} issue(s)
+                  </span>
+                </div>
+
+                {advocateItems.length === 0 ? (
+                  <p className="text-xs text-emerald-300">
+                    No issues raised — Devil&apos;s Advocate approved this plan.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {advocateItems.map((item, i) => (
+                      <li
+                        key={`${item.id}-${i}`}
+                        className="rounded-lg border border-slate-800 bg-[#0b0e16] p-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {item.id} · {item.location || item.type}
+                          </span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                              SEVERITY_STYLES[item.severity] || SEVERITY_STYLES.low
+                            }`}
+                          >
+                            {item.severity}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 leading-relaxed text-slate-200">{item.evidence}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Right: Workhorse */}
+              <div className="rounded-xl border border-cyan-500/20 bg-[#111520] p-3.5">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                    Workhorse Changed
+                  </span>
+                  <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                    {workhorseChanges.length} change(s)
+                  </span>
+                </div>
+
+                {isSingle ? (
+                  <p className="text-xs text-slate-300">
+                    Initial plan passed audit without requiring a revision round.
+                  </p>
+                ) : workhorseChanges.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    Workhorse updated the plan without populating changes_made entries.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {workhorseChanges.map((change, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2 rounded-lg border border-slate-800 bg-[#0b0e16] p-2.5 text-xs text-slate-200"
+                      >
+                        <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />
+                        <span>{change}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {hasFinalOpenIssues && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+            Final Advocate Review After Round {finalRound.round} ({finalRound.audit_issues.length} remaining)
+          </h4>
+          <ul className="mt-2.5 space-y-2">
+            {finalRound.audit_issues.map((issue, idx) => (
+              <li
+                key={`${issue.id}-${idx}`}
+                className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-slate-800 bg-[#0b0e16] p-2.5 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="font-mono text-slate-400">{issue.location}: </span>
+                  <span className="text-slate-200">{issue.evidence}</span>
+                </div>
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    SEVERITY_STYLES[issue.severity] || SEVERITY_STYLES.low
+                  }`}
+                >
+                  {issue.severity}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const TABS = [
   { id: 'schedule', label: 'Schedule' },
   { id: 'budget', label: 'Budget' },
   { id: 'checklist', label: 'Checklist' },
+  { id: 'debate', label: 'Debate View' },
   { id: 'report', label: 'Report' },
 ];
 
@@ -713,6 +929,7 @@ export default function ResultsTabs({
           if (tab.id === 'schedule') count = result.plan?.schedule?.length ?? null;
           if (tab.id === 'budget') count = result.plan?.budget?.items?.length ?? null;
           if (tab.id === 'checklist') count = result.plan?.checklist?.length ?? null;
+          if (tab.id === 'debate') count = result.history?.length ?? null;
           if (tab.id === 'report') count = result.remaining_warnings?.length ?? null;
 
           return (
@@ -755,6 +972,7 @@ export default function ResultsTabs({
             onToggleTask={onToggleTask}
           />
         )}
+        {activeTab === 'debate' && <DebateViewTab result={result} />}
         {activeTab === 'report' && <ReportTab result={result} />}
       </div>
     </section>

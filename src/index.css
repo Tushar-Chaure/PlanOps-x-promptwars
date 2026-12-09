@@ -7,3 +7,27 @@
     background-color: #090b10;
   }
 }
+
+@keyframes planops-bar-grow {
+  from {
+    width: 0%;
+  }
+}
+
+.animate-bar-grow {
+  animation: planops-bar-grow 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
