@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import healthHandler from '../api/health.js';
 import agentHandler from '../api/agent.js';
-import { validatePlan } from '../shared/validator.js';
+import { validatePlan } from '../src/lib/validator.js';
 
 /**
  * Load .env file into process.env without overwriting existing variables.
@@ -128,15 +128,15 @@ async function main() {
     plan.budget?.total_allocated
   );
 
-  const validatorFindings = validatePlan(sampleRequest, blueprint, plan);
-  console.log('\n[validator] findings:', validatorFindings.length);
+  const validation = validatePlan(plan, sampleRequest);
+  console.log('\n[validator] score:', validation.score, '| passed:', validation.passed, '| findings:', validation.findings.length);
 
   console.log('\n[3/3] Calling advocate...');
   const aRes = await invokeHandler(agentHandler, {
     method: 'POST',
     body: {
       role: 'advocate',
-      input: { request: sampleRequest, plan, validator_findings: validatorFindings },
+      input: { request: sampleRequest, plan, validator_findings: validation.findings },
     },
   });
   console.log('[advocate]', aRes.status, `ok=${aRes.body?.ok}`, `ms=${aRes.body?.ms}`);

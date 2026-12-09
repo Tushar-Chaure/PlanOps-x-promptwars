@@ -1,57 +1,62 @@
 import { useState } from 'react';
-import AgentPipeline from './components/AgentPipeline.jsx';
+import AgentTimeline from './components/AgentTimeline.jsx';
 import ResultsTabs from './components/ResultsTabs.jsx';
-import { callAgent } from './utils/api.js';
+import { runPlanOps } from './lib/orchestrator.js';
 import { addDaysIso, formatINR, todayIso } from './utils/format.js';
-import { validatePlan } from '../shared/validator.js';
 
-function createInitialStages() {
-  return {
-    mastermind: { status: 'idle', ms: null, detail: '' },
-    workhorse: { status: 'idle', ms: null, detail: '' },
-    validator: { status: 'idle', ms: null, detail: '' },
-    advocate: { status: 'idle', ms: null, detail: '' },
-  };
-}
+const EVENT_TYPE_OPTIONS = [
+  'Community Tech Meetup',
+  'Hackathon',
+  'Corporate Offsite',
+  'College Cultural Fest',
+  'Workshop / Seminar',
+  'Product Launch',
+  'Wedding Reception',
+  'Birthday Celebration',
+  'Custom',
+];
 
 const PRESETS = [
   {
     label: 'Tech Meetup',
-    data: (today) => ({
-      event_type: 'Community Tech Meetup & Lightning Talks',
+    apply: (today) => ({
+      eventTypeChoice: 'Community Tech Meetup',
+      customEventType: '',
       date: addDaysIso(today, 14),
       today,
       budget: 120000,
       guests: 100,
       location: 'Bengaluru',
       duration_hours: 4,
-      preferences: 'Veg snacks & chai, projector + 2 wireless mics, registration desk, power backup.',
+      preferences: 'Vegetarian high-tea, projector & 2 wireless mics, registration desk, power backup.',
     }),
   },
   {
-    label: 'College Fest',
-    data: (today) => ({
-      event_type: 'Inter-College Hackathon & Demo Day',
+    label: 'Hackathon',
+    apply: (today) => ({
+      eventTypeChoice: 'Hackathon',
+      customEventType: '',
       date: addDaysIso(today, 21),
       today,
       budget: 350000,
-      guests: 250,
+      guests: 220,
       location: 'Pune',
-      duration_hours: 12,
-      preferences: 'High-speed Wi-Fi, 3 meals, medical/first-aid desk, judging stage AV.',
+      duration_hours: 24,
+      preferences: 'High-speed Wi-Fi, 3 meals + midnight chai/snacks, first-aid desk, judging stage AV.',
     }),
   },
   {
     label: 'Tight Budget',
-    data: (today) => ({
-      event_type: 'Corporate Offsite Dinner & Awards',
+    apply: (today) => ({
+      eventTypeChoice: 'Corporate Offsite',
+      customEventType: '',
       date: addDaysIso(today, 10),
       today,
       budget: 25000,
       guests: 80,
       location: 'Mumbai',
       duration_hours: 3,
-      preferences: 'Seated dinner, trophy ceremony, live DJ.',
+      preferences: 'Seated dinner, awards ceremony, DJ sound setup.',
     }),
   },
 ];
@@ -59,236 +64,95 @@ const PRESETS = [
 export default function App() {
   const initialToday = todayIso();
   const [form, setForm] = useState({
-    event_type: 'Community Tech Meetup & Lightning Talks',
+    eventTypeChoice: 'Community Tech Meetup',
+    customEventType: '',
     date: addDaysIso(initialToday, 14),
     today: initialToday,
     budget: 120000,
     guests: 100,
     location: 'Bengaluru',
     duration_hours: 4,
-    preferences: 'Veg snacks & chai, projector + 2 wireless mics, registration desk, power backup.',
+    preferences: 'Vegetarian high-tea, projector & 2 wireless mics, registration desk, power backup.',
   });
 
-  const [autoRevise, setAutoRevise] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState('');
-  const [stages, setStages] = useState(createInitialStages);
-  const [revisionCount, setRevisionCount] = useState(0);
-
-  const [activeRequest, setActiveRequest] = useState(null);
-  const [blueprint, setBlueprint] = useState(null);
-  const [plan, setPlan] = useState(null);
-  const [audit, setAudit] = useState(null);
-  const [validatorFindings, setValidatorFindings] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [result, setResult] = useState(null);
   const [checkedTasks, setCheckedTasks] = useState({});
 
-  const updateStage = (key, patch) => {
-    setStages((prev) => ({
-      ...prev,
-      [key]: { ...prev[key], ...patch },
-    }));
-  };
+  const resolvedEventType =
+    form.eventTypeChoice === 'Custom'
+      ? form.customEventType.trim()
+      : form.eventTypeChoice;
 
-  const buildRequestPayload = () => {
-    const payload = {
-      event_type: form.event_type.trim(),
-      date: form.date,
-      today: form.today,
-      budget: Number(form.budget),
-      guests: Number(form.guests),
-    };
-    if (form.location.trim()) payload.location = form.location.trim();
-    if (form.duration_hours !== '' && Number(form.duration_hours) > 0) {
-      payload.duration_hours = Number(form.duration_hours);
-    }
-    if (form.preferences.trim()) payload.preferences = form.preferences.trim();
-    return payload;
-  };
-
-  const runValidationAndAudit = async (requestPayload, bp, currentPlan) => {
-    updateStage('validator', { status: 'running', detail: 'Checking math & schedule' });
-    const t0 = performance.now();
-    const findings = validatePlan(requestPayload, bp, currentPlan);
-    const validatorMs = Math.round(performance.now() - t0);
-    setValidatorFindings(findings);
-    updateStage('validator', {
-      status: 'done',
-      ms: validatorMs,
-      detail: findings.length === 0 ? '0 findings' : `${findings.length} finding(s)`,
-    });
-
-    updateStage('advocate', { status: 'running', detail: 'Auditing plan...' });
-    const advRes = await callAgent('advocate', {
-      request: requestPayload,
-      plan: currentPlan,
-      validator_findings: findings,
-    });
-    setAudit(advRes.output);
-    updateStage('advocate', {
-      status: 'done',
-      ms: advRes.ms,
-      detail: `${advRes.output?.status || 'done'} (${advRes.output?.issues?.length ?? 0} issues)`,
-    });
-
-    return { findings, auditResult: advRes.output };
-  };
-
-  const handlePlanSubmit = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    const requestPayload = buildRequestPayload();
-    if (!requestPayload.event_type) {
-      setError('Please enter an event type.');
+    if (!resolvedEventType) {
+      setError('Please specify an event type.');
       return;
     }
-    if (!requestPayload.date || !requestPayload.today) {
-      setError('Please provide both today and event dates.');
+    if (!form.today || !form.date) {
+      setError('Please provide both today and event date.');
       return;
     }
-    if (requestPayload.date < requestPayload.today) {
+    if (form.date < form.today) {
       setError('Event date must be on or after today.');
       return;
     }
-    if (!Number.isFinite(requestPayload.budget) || requestPayload.budget <= 0) {
+    const budget = Number(form.budget);
+    const guests = Number(form.guests);
+    if (!Number.isFinite(budget) || budget <= 0) {
       setError('Budget must be a positive INR amount.');
       return;
     }
-    if (!Number.isFinite(requestPayload.guests) || requestPayload.guests <= 0) {
+    if (!Number.isFinite(guests) || guests <= 0) {
       setError('Guest count must be a positive number.');
       return;
     }
 
+    const requestPayload = {
+      event_type: resolvedEventType,
+      date: form.date,
+      today: form.today,
+      budget,
+      guests,
+    };
+    if (form.location.trim()) requestPayload.location = form.location.trim();
+    if (form.duration_hours !== '' && Number(form.duration_hours) > 0) {
+      requestPayload.duration_hours = Number(form.duration_hours);
+    }
+    if (form.preferences.trim()) requestPayload.preferences = form.preferences.trim();
+
     setIsRunning(true);
-    setStages(createInitialStages());
-    setRevisionCount(0);
-    setActiveRequest(requestPayload);
-    setBlueprint(null);
-    setPlan(null);
-    setAudit(null);
-    setValidatorFindings([]);
+    setEvents([]);
+    setResult(null);
     setCheckedTasks({});
 
     try {
-      // 1. Mastermind
-      updateStage('mastermind', { status: 'running', detail: 'Building Blueprint...' });
-      const masterRes = await callAgent('mastermind', requestPayload);
-      const bp = masterRes.output;
-      setBlueprint(bp);
-      updateStage('mastermind', {
-        status: 'done',
-        ms: masterRes.ms,
-        detail: `Verdict: ${bp?.feasibility?.verdict || 'unknown'}`,
+      const output = await runPlanOps(requestPayload, (evt) => {
+        setEvents((prev) => [...prev, evt]);
       });
-
-      // 2. Workhorse
-      updateStage('workhorse', { status: 'running', detail: 'Creating execution plan...' });
-      const workRes = await callAgent('workhorse', {
-        request: requestPayload,
-        blueprint: bp,
-      });
-      let currentPlan = workRes.output;
-      setPlan(currentPlan);
-      updateStage('workhorse', {
-        status: 'done',
-        ms: workRes.ms,
-        detail: `${formatINR(currentPlan?.budget?.total_allocated)} allocated`,
-      });
-
-      // 3 & 4. Validator + Devil's Advocate
-      const { findings, auditResult } = await runValidationAndAudit(
-        requestPayload,
-        bp,
-        currentPlan
-      );
-
-      // Optional 1-pass automatic revision if Devil's Advocate requests it
-      if (autoRevise && auditResult?.status === 'needs_revision') {
-        setRevisionCount(1);
-        updateStage('workhorse', { status: 'running', detail: 'Revising from audit...' });
-        const revRes = await callAgent('workhorse', {
-          request: requestPayload,
-          blueprint: bp,
-          previous_plan: currentPlan,
-          audit: auditResult,
-          validator_findings: findings,
-        });
-        currentPlan = revRes.output;
-        setPlan(currentPlan);
-        updateStage('workhorse', {
-          status: 'done',
-          ms: revRes.ms,
-          detail: `Revised · ${formatINR(currentPlan?.budget?.total_allocated)}`,
-        });
-
-        await runValidationAndAudit(requestPayload, bp, currentPlan);
-      }
+      setResult(output);
     } catch (err) {
-      setError(err?.message || 'An error occurred while running PlanOps agents.');
-      setStages((prev) => {
-        const next = { ...prev };
-        for (const k of Object.keys(next)) {
-          if (next[k].status === 'running') {
-            next[k] = { ...next[k], status: 'error', detail: 'Failed' };
-          }
-        }
-        return next;
-      });
-    } finally {
-      setIsRunning(false);
-    }
-  };
-
-  const handleManualRevise = async () => {
-    if (!activeRequest || !blueprint || !plan || !audit || isRunning) return;
-    setError('');
-    setIsRunning(true);
-    const nextRev = revisionCount + 1;
-    setRevisionCount(nextRev);
-
-    try {
-      updateStage('workhorse', { status: 'running', detail: `Revision #${nextRev}...` });
-      const revRes = await callAgent('workhorse', {
-        request: activeRequest,
-        blueprint,
-        previous_plan: plan,
-        audit,
-        validator_findings: validatorFindings,
-      });
-      const revisedPlan = revRes.output;
-      setPlan(revisedPlan);
-      setCheckedTasks({});
-      updateStage('workhorse', {
-        status: 'done',
-        ms: revRes.ms,
-        detail: `Revised · ${formatINR(revisedPlan?.budget?.total_allocated)}`,
-      });
-
-      await runValidationAndAudit(activeRequest, blueprint, revisedPlan);
-    } catch (err) {
-      setError(err?.message || 'Revision failed.');
-      updateStage('workhorse', { status: 'error', detail: 'Revision failed' });
+      setError(err?.message || 'PlanOps orchestration failed.');
     } finally {
       setIsRunning(false);
     }
   };
 
   const handleExportJson = () => {
-    const payload = {
-      app: 'PlanOps',
-      exported_at: new Date().toISOString(),
-      request: activeRequest,
-      blueprint,
-      plan,
-      validator_findings: validatorFindings,
-      audit,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    if (!result) return;
+    const blob = new Blob([JSON.stringify({ app: 'PlanOps', ...result }, null, 2)], {
+      type: 'application/json',
+    });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `planops-${activeRequest?.date || 'event'}.json`;
-    a.click();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `planops-${result.request?.date || 'event'}.json`;
+    link.click();
     URL.revokeObjectURL(url);
   };
 
@@ -297,25 +161,43 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white shadow-sm shadow-indigo-500/30">
-                P
-              </div>
-              <h1 className="text-xl font-bold tracking-tight text-white">PlanOps</h1>
+    <div className="min-h-screen bg-[#090b10] text-slate-100">
+      {/* Top Header */}
+      <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-[#090b10]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-cyan-500 text-sm font-bold text-white shadow-lg shadow-violet-500/25">
+              P
             </div>
-            <p className="mt-0.5 text-xs text-slate-400">Smart event planning and execution</p>
+            <div>
+              <h1 className="text-lg font-bold tracking-tight text-white">PlanOps</h1>
+              <p className="text-xs text-slate-400">Smart event planning and execution</p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {(blueprint || plan) && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            {isRunning && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
+                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-400" />
+                Orchestrating...
+              </span>
+            )}
+            {!isRunning && result && (
+              <span
+                className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold uppercase ${
+                  result.status === 'verified'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {result.status} · {result.validation.score}/100
+              </span>
+            )}
+            {result && (
               <button
                 type="button"
                 onClick={handleExportJson}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
+                className="rounded-xl border border-slate-700 bg-[#111520] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-violet-500/50 hover:text-white"
               >
                 Export JSON
               </button>
@@ -324,22 +206,24 @@ export default function App() {
         </div>
       </header>
 
+      {/* Main Content */}
       <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-        {/* Left column: Event Request Form */}
+        {/* Event Form */}
         <aside className="lg:col-span-4">
           <form
-            onSubmit={handlePlanSubmit}
-            className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-4"
+            onSubmit={handleSubmit}
+            className="space-y-4 rounded-2xl border border-slate-800/80 bg-[#111520] p-4 shadow-xl shadow-black/20 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">Event Brief</h2>
+              <h2 className="text-sm font-semibold text-white">Event Parameters</h2>
               <div className="flex flex-wrap gap-1">
                 {PRESETS.map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
-                    onClick={() => setForm(preset.data(todayIso()))}
-                    className="rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-300 transition hover:bg-slate-700"
+                    disabled={isRunning}
+                    onClick={() => setForm(preset.apply(todayIso()))}
+                    className="rounded-lg border border-slate-700/80 bg-[#0b0e16] px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
                   >
                     {preset.label}
                   </button>
@@ -347,24 +231,40 @@ export default function App() {
               </div>
             </div>
 
+            {/* Event Type Dropdown + Custom */}
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="event_type">
+              <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="eventTypeChoice">
                 Event Type *
               </label>
-              <input
-                id="event_type"
-                type="text"
-                required
-                value={form.event_type}
-                onChange={(e) => setForm({ ...form, event_type: e.target.value })}
-                placeholder="e.g. Tech Meetup, Wedding Reception, Workshop"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              />
+              <select
+                id="eventTypeChoice"
+                value={form.eventTypeChoice}
+                onChange={(e) => setForm({ ...form, eventTypeChoice: e.target.value })}
+                className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 focus:border-violet-500 focus:outline-none"
+              >
+                {EVENT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt === 'Custom' ? 'Custom event type...' : opt}
+                  </option>
+                ))}
+              </select>
+
+              {form.eventTypeChoice === 'Custom' && (
+                <input
+                  type="text"
+                  required
+                  value={form.customEventType}
+                  onChange={(e) => setForm({ ...form, customEventType: e.target.value })}
+                  placeholder="Enter custom event type"
+                  className="mt-2 w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                />
+              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {/* Dates */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="today">
+                <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="today">
                   Today *
                 </label>
                 <input
@@ -373,11 +273,11 @@ export default function App() {
                   required
                   value={form.today}
                   onChange={(e) => setForm({ ...form, today: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 focus:border-violet-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="date">
+                <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="date">
                   Event Date *
                 </label>
                 <input
@@ -386,28 +286,40 @@ export default function App() {
                   required
                   value={form.date}
                   onChange={(e) => setForm({ ...form, date: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 focus:border-violet-500 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {/* Budget & Guests */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="budget">
-                  Budget (INR) *
-                </label>
-                <input
-                  id="budget"
-                  type="number"
-                  min="1"
-                  required
-                  value={form.budget}
-                  onChange={(e) => setForm({ ...form, budget: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
-                />
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-300" htmlFor="budget">
+                    Budget (INR) *
+                  </label>
+                  <span className="text-[11px] font-medium text-cyan-300">
+                    {formatINR(form.budget)}
+                  </span>
+                </div>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    ₹
+                  </span>
+                  <input
+                    id="budget"
+                    type="number"
+                    min="1"
+                    required
+                    value={form.budget}
+                    onChange={(e) => setForm({ ...form, budget: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] py-2 pl-7 pr-3 text-sm text-slate-100 focus:border-violet-500 focus:outline-none"
+                  />
+                </div>
               </div>
+
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="guests">
+                <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="guests">
                   Guests *
                 </label>
                 <input
@@ -417,14 +329,15 @@ export default function App() {
                   required
                   value={form.guests}
                   onChange={(e) => setForm({ ...form, guests: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 focus:border-violet-500 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {/* Location & Duration */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="location">
+                <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="location">
                   Location
                 </label>
                 <input
@@ -433,12 +346,12 @@ export default function App() {
                   value={form.location}
                   onChange={(e) => setForm({ ...form, location: e.target.value })}
                   placeholder="City / Venue"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-violet-500 focus:outline-none"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="duration_hours">
-                  Duration (hrs)
+                <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="duration_hours">
+                  Duration (hours)
                 </label>
                 <input
                   id="duration_hours"
@@ -447,37 +360,33 @@ export default function App() {
                   step="0.5"
                   value={form.duration_hours}
                   onChange={(e) => setForm({ ...form, duration_hours: e.target.value })}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 focus:border-violet-500 focus:outline-none"
                 />
               </div>
             </div>
 
+            {/* Preferences */}
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300" htmlFor="preferences">
-                Preferences & Constraints
+              <label className="mb-1.5 block text-xs font-medium text-slate-300" htmlFor="preferences">
+                Preferences &amp; Constraints
               </label>
               <textarea
                 id="preferences"
                 rows={3}
                 value={form.preferences}
                 onChange={(e) => setForm({ ...form, preferences: e.target.value })}
-                placeholder="Dietary needs, AV, outdoor/indoor, backup power..."
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                placeholder="Catering, AV, safety, venue constraints..."
+                className="w-full rounded-xl border border-slate-700/90 bg-[#0b0e16] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-violet-500 focus:outline-none"
               />
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={autoRevise}
-                onChange={(e) => setAutoRevise(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-              />
-              Auto-revise once if Devil&apos;s Advocate flags issues
-            </label>
-
+            {/* Error State */}
             {error && (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+              <div
+                role="alert"
+                className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs leading-relaxed text-red-200"
+              >
+                <span className="font-semibold text-red-300">Error: </span>
                 {error}
               </div>
             )}
@@ -485,27 +394,43 @@ export default function App() {
             <button
               type="submit"
               disabled={isRunning}
-              className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-600/20 transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {isRunning ? 'Running Agents...' : 'Generate PlanOps Plan'}
+              {isRunning && (
+                <svg
+                  className="h-4 w-4 animate-spin text-white"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                >
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  />
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                  />
+                </svg>
+              )}
+              <span>{isRunning ? 'Running PlanOps Agents...' : 'Generate Event Plan'}</span>
             </button>
           </form>
         </aside>
 
-        {/* Right column: Pipeline + Tabbed Results */}
+        {/* Right Workspace: Live Timeline + Result Tabs */}
         <div className="space-y-6 lg:col-span-8">
-          <AgentPipeline stages={stages} revisionCount={revisionCount} />
+          <AgentTimeline events={events} isRunning={isRunning} />
 
           <ResultsTabs
-            request={activeRequest}
-            blueprint={blueprint}
-            plan={plan}
-            audit={audit}
-            validatorFindings={validatorFindings}
+            result={result}
+            isRunning={isRunning}
             checkedTasks={checkedTasks}
             onToggleTask={toggleTask}
-            onRevise={handleManualRevise}
-            isRunning={isRunning}
           />
         </div>
       </main>
